@@ -55,6 +55,64 @@
 
 ## Phase 5: Playwright/Headless + Polish
 
-- [ ] Add `extension/api.html` with `window.AuthDoctor` global for programmatic access
-- [ ] Create Playwright e2e test harness (`tests/e2e/`)
-- [ ] Repurpose Tauri backend as local auth test server with cookie/JWT/WebAuthn endpoints
+- [x] Add `extension/api.html` with `window.AuthDoctor` global for programmatic access
+- [x] Create Playwright e2e test harness (`tests/e2e/`)
+
+## Phase 6: Companion App Shell & Theme
+
+- [ ] Add runtime detection utility (`src/lib/runtime.ts`) — `isDesktop()` / `isExtension()` guards
+- [ ] Create cyberpunk dark theme tokens (`src/lib/theme/tokens.css`) — dark backgrounds, neon accents (cyan/green/purple/amber), glow effects, monospace font stack
+- [ ] Create global styles (`src/lib/theme/global.css`) — reset, scrollbar, selection, utility classes
+- [ ] Build `AppShell.svelte` — left sidebar (collapsible), top status bar, main content area; hidden when `isExtension()`
+- [ ] Build `Sidebar.svelte` — nav items: Dashboard, Cookies, Storage, Headers, WebAuthn, Timeline, Security, Settings; active state via `$page`
+- [ ] Build `StatusBar.svelte` — connection token (masked), port, connected sites count, data-flow pulse indicator
+- [ ] Add SvelteKit route group `(app)/` with layout wrapping content in `AppShell` when desktop
+- [ ] Move current `+page.svelte` into `(app)/` route group
+- [ ] Add placeholder routes: cookies, headers, storage, webauthn, timeline, security, settings
+- [ ] Create `desktop.svelte.ts` store — calls `get_connection_info` and `get_sites` Tauri commands
+- [ ] Update `tauri.conf.json` — 1200x800 default window, title "Auth Doctor"
+- [ ] Verify extension build (`bun run build:extension`) still works unchanged
+
+## Phase 7: Data Persistence & Querying
+
+- [ ] Add file-based persistence (`src-tauri/src/persistence.rs`) — serialize `SiteData` to `~/.auth-doctor/data/<hash>.json`, load on startup
+- [ ] Add analysis model types (`src-tauri/src/models/analysis.rs`) — `TokenClassification`, `SecurityFinding`, `SecuritySeverity`
+- [ ] Make `SiteData` serializable — replace `Instant` with epoch millis, add `Serialize` derive
+- [ ] Add Tauri command `get_site_detail` — full `SiteData` for a given URL
+- [ ] Add Tauri commands `get_site_cookies`, `get_site_headers`, `get_site_storage`, `get_site_webauthn` — with optional filters (flags, direction, time range, key substring)
+- [ ] Add Tauri commands `clear_site_data`, `clear_all_data`
+- [ ] Add Tauri command `export_site_json` — full site data as JSON string
+- [ ] Register all new commands in `lib.rs`
+- [ ] Write Rust unit tests — persistence round-trip, filtering, serialization
+- [ ] Add `dirs` crate to `Cargo.toml`
+
+## Phase 8: Token Classification & Security Analysis
+
+- [ ] Create `src-tauri/src/analysis/` module — `mod.rs`, `jwt_decoder.rs`, `token_classifier.rs`, `security_assessor.rs`
+- [ ] Implement JWT decoder — split/base64url-decode header+payload, extract standard claims (`alg`, `exp`, `iss`, `sub`, etc.), handle malformed tokens gracefully
+- [ ] Implement token classifier — classify cookie/header values as JWT, SessionCookie, CsrfToken, ApiKey, OAuthBearer, or Unknown via heuristics
+- [ ] Implement security assessor — check cookie flags (Secure, HttpOnly, SameSite), header issues (credentials over HTTP, missing HSTS), JWT weaknesses (alg:none, HS256 public, expired, long expiry)
+- [ ] Add Tauri command `analyze_site` — returns classified tokens + security findings + score
+- [ ] Add Tauri command `decode_jwt` — decode a raw JWT string, return header/payload/expiry/assessment
+- [ ] Add Tauri command `classify_value` — classify a name+value pair on demand
+- [ ] Register commands, add `base64` crate to `Cargo.toml`
+- [ ] Write Rust unit tests — JWT decode valid/invalid/expired, classification for each type, security findings for crafted test data
+
+## Phase 9: Visualization, Filters & Forwarding
+
+- [ ] Create `site.svelte.ts` store — selected site, site detail, analysis results via Tauri commands
+- [ ] Create `filters.svelte.ts` store — domain, artifact type, time range, security status, token type filters
+- [ ] Build dashboard (`+page.svelte`) — site cards with domain, artifact counts, security score badge, auto-refresh
+- [ ] Build cookies page — table/accordion with flags, classification badges, sortable, filterable
+- [ ] Build headers page — filterable list with direction, method, URL, expandable detail, time range slider
+- [ ] Build storage page — key-value table grouped by site, search by key
+- [ ] Build webauthn page — event list with operation, rpId, user, success/failure, expandable detail
+- [ ] Build timeline page — vertical timeline with colored event markers, kind filters, time range, click-to-detail
+- [ ] Build security page — score summary, severity breakdown (CSS-only chart), findings list grouped by severity
+- [ ] Build `JwtInspector.svelte` — decoded header/payload as syntax-highlighted JSON, expiry countdown, algorithm badge
+- [ ] Build `FilterBar.svelte` — horizontal bar with domain dropdown, type toggles, time range, status filter
+- [ ] Build settings page — data directory, clear data, export preferences, forwarding endpoint config
+- [ ] Add forwarding (`src-tauri/src/forward.rs`) — Tauri command `forward_site_data` POSTs site data to external URL via `reqwest`
+- [ ] Add Tauri command `export_report` — self-contained HTML report with inline CSS
+- [ ] Register all commands, add `reqwest` crate (with `rustls-tls`)
+- [ ] Ensure all `.svelte` files stay under 500 lines — extract sub-components as needed

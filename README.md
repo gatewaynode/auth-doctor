@@ -1,9 +1,10 @@
 # Auth Doctor
 
-A Chrome browser extension (Manifest V3) for inspecting and debugging authentication & authorization artifacts during web development. Think of it as browser DevTools, but specialized for auth.
+A Chrome browser extension (Manifest V3) and desktop companion app for inspecting and debugging authentication & authorization artifacts during web development. Think of it as browser DevTools, but specialized for auth.
 
 ## Features
 
+### Browser Extension
 - **Cookie Inspector** — view all cookies for the current page with domain, path, flags, and expiration
 - **Storage Viewer** — browse localStorage and sessionStorage entries with sizes
 - **HTTP Header Capture** — live stream of auth-related headers (Authorization, Cookie, Set-Cookie, CSRF tokens, API keys, CORS credentials)
@@ -12,6 +13,14 @@ A Chrome browser extension (Manifest V3) for inspecting and debugging authentica
 - **Export** — save recorded sessions as JSON (full data) or HAR 1.2 (HTTP headers)
 - **Per-domain Config** — ignore domains, add custom header names, auto-record on specific domains
 - **Service Worker Resilient** — recordings survive Chrome killing the background service worker
+- **Programmatic API** — `window.AuthDoctor` global on `api.html` for Playwright and headless automation
+
+### Desktop Companion App (Planned)
+- **Log Collection** — receives captured data from the extension via a local HTTP server
+- **Token Analysis** — classifies auth tokens (JWT, session cookies, CSRF, API keys, OAuth) and assesses security posture
+- **Visualization** — filterable dashboards for cookies, headers, storage, WebAuthn, and auth flow timelines
+- **Security Assessment** — checks cookie flags, token expiry, algorithm strength, missing protections
+- **Forwarding** — export findings for retention and shared analysis
 
 This is a read-only inspection tool. It never modifies cookies, storage, or credentials.
 
@@ -19,6 +28,7 @@ This is a read-only inspection tool. It never modifies cookies, storage, or cred
 
 - [Bun](https://bun.sh/) (package manager and runtime)
 - Google Chrome (or Chromium-based browser)
+- [Rust](https://rustup.rs/) (for the desktop companion app)
 
 ## Quick Start
 
@@ -28,6 +38,9 @@ bun install
 
 # Build the extension
 bun run build:extension
+
+# Run the desktop companion app (dev mode)
+bun run tauri dev
 ```
 
 ## Installing the Dev Extension
@@ -102,6 +115,43 @@ Click the gear icon in the header to open the settings panel:
 
 Settings persist across browser restarts.
 
+## Playwright / Headless Automation
+
+Auth Doctor exposes a programmatic API for automated testing via `api.html`:
+
+```typescript
+// Load the extension in Playwright
+const context = await chromium.launchPersistentContext('', {
+  headless: false,
+  args: [
+    `--disable-extensions-except=${extensionPath}`,
+    `--load-extension=${extensionPath}`,
+  ],
+});
+
+// Get the extension ID from the service worker
+const sw = await context.waitForEvent('serviceworker');
+const extensionId = sw.url().split('/')[2];
+
+// Navigate to the API page
+const apiPage = await context.newPage();
+await apiPage.goto(`chrome-extension://${extensionId}/api.html`);
+await apiPage.waitForFunction(() => 'AuthDoctor' in window);
+
+// Use the API
+const cookies = await apiPage.evaluate(
+  () => window.AuthDoctor.getCookies('https://example.com')
+);
+```
+
+Available methods: `getCookies`, `getStorage`, `getHeaders`, `getTabInfo`, `requestHeaderPermission`, `startRecording`, `stopRecording`, `getRecordingState`, `getSessions`, `getSession`, `deleteSession`, `getConfig`, `saveConfig`, `connectLive`.
+
+Run the e2e test suite:
+
+```bash
+bun run test:e2e
+```
+
 ## Development
 
 ### Build Commands
@@ -111,9 +161,12 @@ Settings persist across browser restarts.
 | `bun install` | Install dependencies |
 | `bun run build:extension` | Full extension build (panel + scripts + static assets) |
 | `bun run build:panel` | Build only the SvelteKit panel UI |
-| `bun run build:scripts` | Build only the extension scripts (background, content, devtools) |
+| `bun run build:scripts` | Build only the extension scripts (background, content, devtools, api) |
 | `bun run check` | TypeScript type checking |
 | `bun run check:watch` | Type checking in watch mode |
+| `bun run test:e2e` | Build extension and run Playwright e2e tests |
+| `bun run tauri dev` | Run desktop companion app in dev mode |
+| `bun run tauri build` | Production build of desktop app |
 
 ### Rebuild After Code Changes
 
@@ -133,6 +186,7 @@ The extension runs across four execution contexts:
 | Content Script (ISOLATED) | `webauthn-relay.js` | Relays WebAuthn events from page to service worker |
 | Content Script (MAIN) | `webauthn-observer.js` | Proxies `navigator.credentials` to capture WebAuthn metadata |
 | Popup / DevTools Panel | `index.html` | SvelteKit SPA with artifact viewer, timeline, config, and export |
+| Programmatic API | `api.html` | `window.AuthDoctor` global for Playwright automation |
 
 Communication flow:
 ```
@@ -140,6 +194,19 @@ Page JS (MAIN world)  -->  webauthn-relay (ISOLATED)  -->  Service Worker
                                                                |
 Popup UI  <-- chrome.runtime ports (live streaming) --+--------+
           <-- chrome.runtime messages (request/response) ------+
+                                                               |
+api.html  <-- chrome.runtime messages (programmatic access) ---+
+```
+
+The desktop companion app adds a Tauri (Rust) backend that receives extension data over a local HTTP server:
+
+```
+Extension Service Worker  --POST /api/v1/-->  Tauri (Axum HTTP server)
+                                                |
+                                                +--> In-memory state
+                                                +--> Disk persistence
+                                                +--> Analysis engine
+                                                +--> SvelteKit desktop UI
 ```
 
 ### Build System
@@ -147,7 +214,7 @@ Popup UI  <-- chrome.runtime ports (live streaming) --+--------+
 Two separate Vite builds assembled into a single `extension/` output:
 
 1. **Panel build** (`vite build`) — SvelteKit with adapter-static produces the popup HTML/JS/CSS
-2. **Script build** (`vite build --config vite.extension.config.ts`) — Rollup compiles background.ts, devtools.ts, webauthn-observer.ts, and webauthn-relay.ts into standalone JS files
+2. **Script build** (`vite build --config vite.extension.config.ts`) — Rollup compiles background.ts, devtools.ts, api.ts, webauthn-observer.ts, and webauthn-relay.ts into standalone JS files
 3. **Post-processing** (`scripts/fix-inline-script.js`) — extracts SvelteKit's inline script to comply with MV3 CSP
 
 ### Project Structure
@@ -157,10 +224,11 @@ src/
   extension/
     background.ts          Service worker
     recording.ts           Recording engine (imported by background)
+    api.ts                 Programmatic API (window.AuthDoctor)
     webauthn-observer.ts   MAIN world content script
     webauthn-relay.ts      ISOLATED world content script
     devtools.ts            DevTools page bootstrap
-    static/                manifest.json, icons
+    static/                manifest.json, api.html, devtools.html, icons
   lib/
     types.ts               Shared types and message constants
     messages.ts            Chrome messaging helpers
@@ -170,15 +238,15 @@ src/
   routes/
     +page.svelte           Main popup UI
 extension/                 Built output (load this in Chrome)
-src-tauri/                 Rust backend (local test server, not part of extension)
-```
-
-## Test Server
-
-The `src-tauri/` directory contains a Rust backend that can serve as a local test server simulating various auth scenarios (cookie login, JWT/bearer tokens, WebAuthn, redirect chains). It is not part of the extension runtime.
-
-```bash
-cd src-tauri && cargo run
+src-tauri/                 Rust backend (desktop companion app)
+  src/
+    lib.rs                 Tauri app setup and command registration
+    commands.rs            Tauri IPC commands
+    state.rs               Application state (in-memory site data)
+    models/                Data models (artifacts, analysis types)
+    server/                Axum HTTP server (receives extension data)
+tests/
+  e2e/                     Playwright e2e tests
 ```
 
 ## License

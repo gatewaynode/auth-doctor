@@ -16,6 +16,7 @@ export default defineConfig({
       input: {
         background: resolve(__dirname, 'src/extension/background.ts'),
         devtools: resolve(__dirname, 'src/extension/devtools.ts'),
+        api: resolve(__dirname, 'src/extension/api.ts'),
         'webauthn-observer': resolve(__dirname, 'src/extension/webauthn-observer.ts'),
         'webauthn-relay': resolve(__dirname, 'src/extension/webauthn-relay.ts'),
       },

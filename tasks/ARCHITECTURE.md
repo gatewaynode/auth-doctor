@@ -68,15 +68,135 @@ The SvelteKit build uses `adapter-static` with `ssr = false` (already configured
 
 Requires `unlimitedStorage` permission for recording mode.
 
-## Tauri Test Server
+## Companion Desktop App
 
-`src-tauri/` provides a localhost server simulating auth scenarios:
-- Cookie-based login flow
-- JWT/Bearer token auth
-- WebAuthn registration/authentication
-- Multi-step redirects with Set-Cookie chains
+The Tauri window serves as a standalone analysis workstation. The same SvelteKit codebase powers both the extension panel and the desktop app, distinguished at runtime.
 
-Used for manual QA and Playwright e2e tests. Not part of the extension runtime.
+### Runtime Detection
+
+`src/lib/runtime.ts` exports `isDesktop()` (checks `window.__TAURI_INTERNALS__`) and `isExtension()` (checks `chrome.runtime`). Stores and components use these guards to switch data sources — Tauri `invoke()` calls behind `isDesktop()`, Chrome APIs behind `isExtension()`.
+
+### App Shell
+
+Desktop mode wraps all routes in `AppShell.svelte`:
+
+```
+┌──────────────────────────────────────────────────┐
+│  StatusBar  [token: ●●●●af3c] [port: 17249] [3] │
+├──────┬───────────────────────────────────────────┤
+│      │                                           │
+│  S   │   Main Content Area                       │
+│  i   │                                           │
+│  d   │   (SvelteKit route output)                │
+│  e   │                                           │
+│  b   │   Pages:                                  │
+│  a   │   / .............. Dashboard (site cards)  │
+│  r   │   /cookies ....... Cookie inspector       │
+│      │   /headers ....... Header viewer          │
+│  N   │   /storage ....... Storage browser        │
+│  a   │   /webauthn ...... WebAuthn events        │
+│  v   │   /timeline ...... Auth flow timeline     │
+│      │   /security ...... Security assessment    │
+│      │   /settings ...... App configuration      │
+│      │                                           │
+└──────┴───────────────────────────────────────────┘
+```
+
+### Theme System (Cyberpunk/Terminal)
+
+CSS custom properties in `src/lib/theme/tokens.css`:
+
+| Category | Properties |
+|----------|-----------|
+| Backgrounds | `--bg-base: #0a0a14`, `--bg-surface: #12122a`, `--bg-elevated: #1a1a2e` |
+| Accents | `--accent-cyan: #00e5ff`, `--accent-green: #39ff14`, `--accent-purple: #bf00ff`, `--accent-amber: #ffab00` |
+| Glow | `--glow-cyan`, `--glow-green` (box-shadow values) |
+| Typography | `--font-mono` (JetBrains Mono / Fira Code / monospace fallback) |
+
+All visualizations are CSS-only (no chart libraries).
+
+### Data Flow (Extension → Desktop)
+
+```
+Browser Extension                    Companion App (Tauri)
+┌────────────────┐                   ┌─────────────────────────────┐
+│ Service Worker  │──POST /api/v1/──▶│ Axum HTTP Server (:17249)   │
+│ (background.ts) │  artifacts,      │ ┌─────────────────────────┐ │
+│                 │  headers,        │ │ Token Auth Middleware    │ │
+│ Auth: X-Auth-  │  webauthn        │ └───────────┬─────────────┘ │
+│ Doctor-Token   │                   │             ▼               │
+└────────────────┘                   │ ┌─────────────────────────┐ │
+                                     │ │ In-Memory State         │ │
+                                     │ │ HashMap<String,SiteData>│ │
+                                     │ └───────────┬─────────────┘ │
+                                     │             ▼               │
+                                     │ ┌─────────────────────────┐ │
+                                     │ │ Persistence Layer       │ │
+                                     │ │ ~/.auth-doctor/data/    │ │
+                                     │ │ <url-hash>.json per site│ │
+                                     │ └───────────┬─────────────┘ │
+                                     │             ▼               │
+                                     │ ┌─────────────────────────┐ │
+                                     │ │ Analysis Engine         │ │
+                                     │ │ • JWT decoder           │ │
+                                     │ │ • Token classifier      │ │
+                                     │ │ • Security assessor     │ │
+                                     │ └───────────┬─────────────┘ │
+                                     │             ▼               │
+                                     │ ┌─────────────────────────┐ │
+                                     │ │ Tauri Commands (IPC)    │ │
+                                     │ │ → SvelteKit Desktop UI  │ │
+                                     │ └─────────────────────────┘ │
+                                     │             ▼               │
+                                     │ ┌─────────────────────────┐ │
+                                     │ │ Forwarding (optional)   │ │
+                                     │ │ POST to external URL    │ │
+                                     │ └─────────────────────────┘ │
+                                     └─────────────────────────────┘
+```
+
+### Persistence
+
+One JSON file per site at `~/.auth-doctor/data/<url-hash>.json`. Written async via `tokio::fs` on each data push. Loaded into memory on startup. No database dependency.
+
+| What | Where |
+|------|-------|
+| Per-site artifact data | `~/.auth-doctor/data/<hash>.json` |
+| In-memory working set | `AppState.sites: HashMap<String, SiteData>` |
+
+### Analysis Engine (`src-tauri/src/analysis/`)
+
+| Module | Purpose |
+|--------|---------|
+| `jwt_decoder.rs` | Base64url decode JWT header+payload, extract claims, no signature verification |
+| `token_classifier.rs` | Classify values as JWT / SessionCookie / CsrfToken / ApiKey / OAuthBearer / Unknown |
+| `security_assessor.rs` | Run checks on site data, produce `Vec<SecurityFinding>` with severity levels |
+
+Token classification uses heuristics (name patterns, value structure) — no external services.
+
+### Tauri Commands (Desktop)
+
+| Command | Purpose |
+|---------|---------|
+| `get_connection_info` | Token + port for extension pairing |
+| `get_sites` | Summary list of all captured sites |
+| `get_site_detail` | Full SiteData for a URL |
+| `get_site_cookies` | Cookies with optional flag filters |
+| `get_site_headers` | Headers with direction/method/time filters |
+| `get_site_storage` | Storage entries with key filter |
+| `get_site_webauthn` | WebAuthn events for a site |
+| `analyze_site` | Token classification + security findings + score |
+| `decode_jwt` | Decode a raw JWT string |
+| `classify_value` | Classify a name+value pair |
+| `clear_site_data` | Remove one site's data |
+| `clear_all_data` | Wipe everything |
+| `export_site_json` | Full site data as JSON |
+| `export_report` | Self-contained HTML report |
+| `forward_site_data` | POST findings to external URL |
+
+### Forwarding
+
+Optional export of findings to an external HTTP endpoint for team-shared retention. Configured in settings (URL + optional auth header). Uses `reqwest` with `rustls-tls` — no OpenSSL dependency.
 
 ## Headless / Playwright Integration
 

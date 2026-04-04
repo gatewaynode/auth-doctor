@@ -5,13 +5,15 @@
 import adapter from "@sveltejs/adapter-static";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 
+const isExtension = process.env.BUILD_TARGET === 'extension';
+
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
   preprocess: vitePreprocess(),
   kit: {
     adapter: adapter({
-      pages: "extension",
-      assets: "extension",
+      pages: isExtension ? "extension" : "build",
+      assets: isExtension ? "extension" : "build",
       fallback: "index.html",
     }),
     appDir: "app",
